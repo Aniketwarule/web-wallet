@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, Copy, Eye, EyeOff, MoonStar, Sun, Trash2, Wallet } from 'lucide-react';
 import { Button } from './components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './components/ui/card';
@@ -17,6 +17,7 @@ const WALLET_CHOICES = [
 ];
 
 const DEFAULT_SEED_WORDS = Array.from({ length: 12 }, (_, i) => `word${i + 1}`);
+const WALLET_STORAGE_KEY = 'ani-wallet-state-v1';
 
 function deriveEthereumWallet(mnemonic, index) {
   const path = `m/44'/60'/0'/0/${index}`;
@@ -65,6 +66,8 @@ function App() {
   const [wallets, setWallets] = useState([]);
   const [copyFeedback, setCopyFeedback] = useState('Click Copy to copy seed phrase');
   const [visiblePrivateKeys, setVisiblePrivateKeys] = useState({});
+  const [toasts, setToasts] = useState([]);
+  const [isStorageReady, setIsStorageReady] = useState(false);
 
   const selectedChainInfo = useMemo(
     () => WALLET_CHOICES.find((choice) => choice.id === selectedChain) || null,
@@ -73,6 +76,90 @@ function App() {
 
   const selectedChainLabel = selectedChainInfo?.label || 'Ani-wallet';
   const ticker = selectedChainInfo?.ticker || 'ETH';
+
+  useEffect(() => {
+    try {
+      const savedState = localStorage.getItem(WALLET_STORAGE_KEY);
+
+      if (!savedState) {
+        return;
+      }
+
+      const parsed = JSON.parse(savedState);
+      if (!parsed || typeof parsed !== 'object') {
+        return;
+      }
+
+      if (parsed.theme === 'light' || parsed.theme === 'dark') {
+        setTheme(parsed.theme);
+      }
+
+      if (parsed.selectedChain === 'ethereum' || parsed.selectedChain === 'solana') {
+        setSelectedChain(parsed.selectedChain);
+      }
+
+      if (Array.isArray(parsed.seedWords) && parsed.seedWords.length > 0) {
+        setSeedWords(parsed.seedWords.slice(0, 12));
+      }
+
+      if (typeof parsed.activeMnemonic === 'string') {
+        setActiveMnemonic(parsed.activeMnemonic);
+      }
+
+      if (Array.isArray(parsed.wallets)) {
+        setWallets(parsed.wallets);
+        if (parsed.wallets.length > 0) {
+          setStep('wallet');
+        }
+      }
+
+      if (parsed.visiblePrivateKeys && typeof parsed.visiblePrivateKeys === 'object') {
+        setVisiblePrivateKeys(parsed.visiblePrivateKeys);
+      }
+    } catch {
+      // Ignore malformed localStorage state and continue with defaults.
+    } finally {
+      setIsStorageReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isStorageReady) {
+      return;
+    }
+
+    if (!wallets.length && !activeMnemonic && !selectedChain) {
+      localStorage.removeItem(WALLET_STORAGE_KEY);
+      return;
+    }
+
+    const stateToPersist = {
+      theme,
+      selectedChain,
+      seedWords,
+      activeMnemonic,
+      wallets,
+      visiblePrivateKeys
+    };
+
+    localStorage.setItem(WALLET_STORAGE_KEY, JSON.stringify(stateToPersist));
+  }, [
+    theme,
+    selectedChain,
+    seedWords,
+    activeMnemonic,
+    wallets,
+    visiblePrivateKeys,
+    isStorageReady
+  ]);
+
+  const addToast = (type, message) => {
+    const id = `${Date.now()}-${Math.random()}`;
+    setToasts((prev) => [...prev, { id, type, message }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((toast) => toast.id !== id));
+    }, 2600);
+  };
 
   const submitSeedStep = () => {
     const cleaned = seedInput.trim();
@@ -100,10 +187,23 @@ function App() {
   };
 
   const handleDeleteWallet = (id) => {
+    const confirmed = window.confirm('Delete this wallet? This action cannot be undone.');
+    if (!confirmed) {
+      addToast('warning', 'Delete cancelled');
+      return;
+    }
+
     setWallets((prev) => prev.filter((wallet) => wallet.id !== id));
+    addToast('success', 'Wallet deleted');
   };
 
   const handleClearWallets = () => {
+    const confirmed = window.confirm('Clear all wallets and reset to the first screen?');
+    if (!confirmed) {
+      addToast('warning', 'Clear wallet cancelled');
+      return;
+    }
+
     setWallets([]);
     setSelectedChain('');
     setSeedInput('');
@@ -112,6 +212,8 @@ function App() {
     setVisiblePrivateKeys({});
     setStep('choose');
     setActiveMnemonic('');
+    localStorage.removeItem(WALLET_STORAGE_KEY);
+    addToast('success', 'All wallets cleared');
   };
 
   const togglePrivateKeyVisibility = (walletId) => {
@@ -134,6 +236,23 @@ function App() {
     <div className={theme === 'dark' ? 'dark' : ''}>
       <div className="min-h-screen bg-zinc-100 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
         <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-10">
+          <div className="pointer-events-none fixed right-4 top-4 z-50 flex w-[300px] flex-col gap-2">
+            {toasts.map((toast) => (
+              <div
+                key={toast.id}
+                className={cn(
+                  'rounded-lg border px-3 py-2 text-sm shadow-md',
+                  toast.type === 'success' &&
+                    'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200',
+                  toast.type === 'warning' &&
+                    'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200'
+                )}
+              >
+                {toast.message}
+              </div>
+            ))}
+          </div>
+
           <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 className="text-3xl font-extrabold tracking-tight">Ani-wallet</h1>
